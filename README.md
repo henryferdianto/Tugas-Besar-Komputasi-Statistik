@@ -1,1 +1,9 @@
+Judul : EKSPLORASI KARAKTERISTIK HARGA, RATING, DAN PERSEBARAN PENGINAPAN AIRBNB DI PROVINSI LAMPUNG MELALUI PENDEKATAN VISUALISASI STATISTIK DAN DATA MUNGING
+Kelompok 2 Tugas Besar Komputasi Statistik
+Anggota : 
+Fadya Izzatul ‘Aini (124450062)
+Najla Nursyifa (124450051)
+Bryan Paskah Telaumbanua (124450003)
+Rifky Henry Ferdianto (124450115)
+
 # Tugas-Besar-Komputasi-Statistik
