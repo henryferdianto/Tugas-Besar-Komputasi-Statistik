@@ -1,0 +1,259 @@
+---
+title: "Tugas Besar Komstat"
+author: "Najla Nursyifa"
+date: "2026-11-19"
+output: html_document
+---
+
+# Persiapan Library & Import Data
+
+```{r}
+# 1. Load Library yang dibutuhkan (sesuai Modul P4)
+# Jalankan install.packages(...) sekali saja jika paket belum terpasang
+library(readxl)
+library(dplyr)      # Untuk teknik munging/wrangling
+library(ggplot2)    # Untuk visualisasi modern
+library(lattice)    # Untuk visualisasi 3D scatterplot (cloud)
+library(MASS)       # Untuk estimasi kepadatan bivariat (kde2d)
+
+# 2. Import Dataset Mentah
+df_raw <- read.csv("D:/downloads/AirBnB_Lampung_All.csv") %>%
+  as.data.frame()
+
+# Cek struktur awal dataset
+str(df_raw)
+head(df_raw)
+```
+
+# Proses Data Munging / Wrangling
+
+```{r}
+# 3. Data Munging & Feature Engineering
+df_clean <- df_raw %>%
+  mutate(
+    # a. Membersihkan format "Rp 1,957,119" menjadi numerik murni
+    harga_numerik = as.numeric(gsub("[^0-9]", "", harga)),
+    
+    # b. Transformasi log10 untuk mengatasi kemencengan kanan (right-skewed)
+    log_harga = log10(harga_numerik),
+    
+    # c. Memisahkan rating angka dari teks "New" (yang menjadi NA otomatis)
+    rating_numerik = suppressWarnings(as.numeric(rating)),
+    
+    # d. Membuat kategori status reputasi ulasan
+    status_rating = case_when(
+      !is.na(rating_numerik) ~ "Ber-rating",
+      rating == "New"        ~ "Baru (New)",
+      TRUE                   ~ "Tanpa Rating"
+    ),
+    status_rating = factor(status_rating, 
+                           levels = c("Ber-rating", "Baru (New)", "Tanpa Rating")),
+    
+    # e. Mengekstrak Tipe Properti dari teks sebelum kata " in " & satukan "Rooms" -> "Room"
+    tipe_properti = ifelse(grepl(" in ", nama),
+                           trimws(sub(" in .*", "", nama)),
+                           "Lainnya"),
+    tipe_properti = ifelse(tipe_properti == "Rooms", "Room", tipe_properti),
+    
+    # f. Mengekstrak Kecamatan/Kawasan di antara " in " dan " - "
+    kecamatan_kawasan = ifelse(grepl(" in ", nama) & grepl(" - ", nama),
+                               trimws(sub(" - .*", "", sub(".* in ", "", nama))),
+                               "Tidak Diketahui"),
+    
+    # g. Mempersingkat nama wilayah agar rapi di sumbu grafik
+    wilayah_singkat = gsub("Kabupaten ", "Kab. ", gsub("Kota ", "", wilayah))
+  )
+
+# 4. Deduplikasi berdasarkan URL 'link' untuk mendapatkan unit properti unik
+df_unik <- df_clean %>%
+  distinct(link, .keep_all = TRUE)
+
+cat("Jumlah observasi hasil pencarian wilayah:", nrow(df_clean), "\n")
+cat("Jumlah properti unik (deduplikasi link) :", nrow(df_unik), "\n")
+
+# Ringkasan statistik deskriptif sebelum vs sesudah deduplikasi
+summary(df_clean[, c("harga_numerik", "rating_numerik", "jumlah_review")])
+summary(df_unik[, c("harga_numerik", "rating_numerik", "jumlah_review")])
+
+# Simpan hasil data bersih ke folder Documents (format CSV)
+write.csv(df_clean, "D:/downloads/AirBnB_Lampung_Clean.csv", row.names = FALSE)
+write.csv(df_unik, "D:/downloads/AirBnB_Lampung_Unik.csv", row.names = FALSE)
+```
+
+# Visualisasi Data Dasar
+
+```{r}
+# ------------------------------------------------------------------------------
+# A. HISTOGRAM & KURVA DENSITY (Distribusi Tarif Sebelum & Sesudah Log)
+# ------------------------------------------------------------------------------
+par(mfrow = c(1, 2)) # Membagi layar menjadi 1 baris 2 kolom
+
+# Plot 1: Harga Asli (Menceng Kanan / Right-Skewed)
+hist(df_unik$harga_numerik / 1e6, freq = FALSE, col = "lightblue", border = "white",
+     main = "Distribusi Harga Asli (Juta Rp)", xlab = "Harga (Juta Rupiah)")
+lines(density(df_unik$harga_numerik / 1e6), col = "red", lwd = 2)
+
+# Plot 2: Harga Transformasi Log10 + Polygon Density (sesuai Modul Hal. 20)
+dens_log <- density(df_unik$log_harga)
+hist(df_unik$log_harga, freq = FALSE, col = "orange", border = "white",
+     main = "Distribusi Log10(Harga)", xlab = "Log10(Harga dalam Rp)", ylim = c(0, 1.3))
+polygon(dens_log, col = rgb(1, 0, 0, 0.2), border = "red", lwd = 2)
+
+par(mfrow = c(1, 1)) # Kembalikan layout ke 1x1
+
+# ------------------------------------------------------------------------------
+# B. HORIZONTAL BARPLOT (Sebaran Listing per Wilayah - Menggunakan df_clean)
+# ------------------------------------------------------------------------------
+par(mar = c(5, 11, 4, 2)) # Memperlebar margin kiri agar nama kabupaten muat
+tab_wilayah <- sort(table(df_clean$wilayah_singkat), decreasing = FALSE)
+
+barplot(tab_wilayah, horiz = TRUE, las = 1, col = "steelblue", border = "white",
+        main = "Jumlah Listing Airbnb per Wilayah di Lampung",
+        xlab = "Jumlah Listing Pencarian")
+par(mar = c(5, 4, 4, 2)) # Reset margin
+
+# ------------------------------------------------------------------------------
+# C. PIE CHART (Proporsi Tipe Properti Utama - Menggunakan df_unik)
+# ------------------------------------------------------------------------------
+top6_tipe <- c("Home", "Room", "Apartment", "Hotel", "Guesthouse", "Villa")
+df_top_tipe <- df_unik %>%
+  mutate(kategori_tipe = ifelse(tipe_properti %in% top6_tipe, tipe_properti, "Lainnya"))
+
+tab_tipe <- sort(table(df_top_tipe$kategori_tipe), decreasing = TRUE)
+persen <- round(tab_tipe / sum(tab_tipe) * 100, 1)
+label_pie <- paste0(names(tab_tipe), " (", persen, "%)")
+
+pie(tab_tipe, labels = label_pie, col = rainbow(length(tab_tipe)),
+    init.angle = 90, border = "white",
+    main = "Proporsi Tipe Properti Unik di Provinsi Lampung")
+
+# ------------------------------------------------------------------------------
+# D. BOXPLOT MULTI-GRUP (Harga Berdasarkan Tipe Properti & Status Rating)
+# ------------------------------------------------------------------------------
+df_sub_tipe <- df_unik %>% filter(tipe_properti %in% c("Home", "Room", "Apartment", "Villa"))
+
+# Boxplot tunggal per tipe properti
+boxplot(log_harga ~ tipe_properti, data = df_sub_tipe,
+        col = c("skyblue", "lightgreen", "salmon", "gold"),
+        main = "Sebaran Log10(Harga) Berdasarkan Tipe Properti",
+        xlab = "Tipe Properti", ylab = "Log10(Harga)")
+
+# Boxplot interaksi 2 faktor (sesuai Modul Hal. 15)
+boxplot(log_harga ~ tipe_properti * status_rating, data = df_sub_tipe,
+        las = 2, col = c("lightgreen", "orange", "grey"), cex.axis = 0.75,
+        main = "Sebaran Harga: Tipe Properti x Status Rating",
+        xlab = "", ylab = "Log10(Harga)")
+```
+
+# Visualisasi dengan `ggplot2`
+
+```{r}
+# ------------------------------------------------------------------------------
+# A. DENSITY PLOT MULTI-GRUP (Perbandingan Kurva Kepadatan Harga per Tipe)
+# ------------------------------------------------------------------------------
+ggplot(df_sub_tipe, aes(x = harga_numerik / 1e6, fill = tipe_properti)) +
+  geom_density(alpha = 0.45) +
+  scale_x_log10(breaks = c(1, 2, 5, 10, 25, 50)) +
+  labs(title = "Perbandingan Kurva Kepadatan Harga Antar-Tipe Properti",
+       subtitle = "Skala Logaritmik pada Properti Unik (n = 306)",
+       x = "Harga Sewa (Juta Rupiah - Skala Log)",
+       y = "Kepadatan (Density)",
+       fill = "Tipe Properti") +
+  theme_minimal()
+
+# ------------------------------------------------------------------------------
+# B. BOXPLOT DENGAN TITIK RATA-RATA (Warna Senada Tema Biru-Teal Poster)
+# ------------------------------------------------------------------------------
+top6_wilayah <- names(sort(table(df_clean$wilayah_singkat), decreasing = TRUE))[1:6]
+df_wilayah6 <- df_clean %>% filter(wilayah_singkat %in% top6_wilayah)
+
+# Palet gradasi biru-teal senada dengan tema poster
+palet_biru <- c("#7DD3FC", "#38BDF8", "#0EA5E9", "#0284C7", "#0369A1", "#0F766E")
+
+ggplot(df_wilayah6, aes(x = reorder(wilayah_singkat, log_harga, FUN = median), 
+                        y = harga_numerik / 1e6, fill = reorder(wilayah_singkat, log_harga, FUN = median))) +
+  geom_boxplot(notch = FALSE, alpha = 0.85, color = "#1E293B", linewidth = 0.5) +
+  stat_summary(fun = mean, geom = "point", shape = 18, size = 3.5, color = "#DC2626") +
+  scale_fill_manual(values = palet_biru) +
+  scale_y_log10(breaks = c(1, 2, 5, 10, 25, 50)) +
+  coord_flip() +
+  labs(title = "Perbandingan Tarif Airbnb pada 6 Wilayah Utama di Lampung",
+       subtitle = "Titik merah menunjukkan nilai rata-rata (mean), garis tengah adalah median",
+       x = "Kabupaten / Kota",
+       y = "Harga Sewa (Juta Rupiah - Skala Log)") +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold", color = "#0F172A"),
+    axis.title = element_text(face = "bold", color = "#1E293B")
+  )
+
+# ------------------------------------------------------------------------------
+# C. SCATTERPLOT HUBUNGAN HARGA & JUMLAH ULASAN (Berdasarkan Status Rating)
+# ------------------------------------------------------------------------------
+ggplot(df_unik, aes(x = harga_numerik / 1e6, y = jumlah_review, color = status_rating)) +
+  geom_point(size = 2.8, alpha = 0.75) +
+  scale_x_log10(breaks = c(1, 2, 5, 10, 25, 50, 150)) +
+  scale_color_manual(values = c("Ber-rating" = "#0F766E", 
+                                "Baru (New)" = "#F59E0B", 
+                                "Tanpa Rating" = "#94A3B8")) +
+  labs(title = "Hubungan Tarif Sewa terhadap Jumlah Ulasan & Status Rating",
+       x = "Harga Sewa (Juta Rupiah - Skala Log)",
+       y = "Jumlah Ulasan (Review)",
+       color = "Status Reputasi") +
+  theme_minimal()
+```
+
+# Visualisasi Tingkat Lanjut & 3 Dimensi/
+
+```{r}
+# Filter khusus properti yang sudah memiliki nilai rating numerik
+df_rated <- df_unik %>%
+  filter(!is.na(rating_numerik)) %>%
+  mutate(panjang_nama = nchar(nama))
+
+# ------------------------------------------------------------------------------
+# A. PANEL DISPLAY / MATRIKS SCATTERPLOT DENGAN CURVA DENSITY (Modul Hal. 37)
+# ------------------------------------------------------------------------------
+panel.d <- function(x, ...) {
+  usr <- par("usr"); on.exit(par(usr))
+  par(usr = c(usr[1:2], 0, 1.5))
+  d <- density(x, na.rm = TRUE)
+  d$y <- d$y / max(d$y)
+  lines(d, col = "darkred", lwd = 2)
+}
+
+vars_numerik <- df_rated[, c("log_harga", "rating_numerik", "jumlah_review", "panjang_nama")]
+pairs(vars_numerik, diag.panel = panel.d, pch = 19, col = rgb(0.1, 0.4, 0.6, 0.6),
+      main = "Matriks Scatterplot & Kurva Density Variabel Numerik")
+
+# ------------------------------------------------------------------------------
+# B. BIVARIATE DENSITY SURFACE 3D & CONTOUR PLOT (Modul Hal. 36 & 39)
+# ------------------------------------------------------------------------------
+# Estimasi kepadatan 2D antara Log10(Harga) dan Rating
+dens_2d <- kde2d(df_rated$log_harga, df_rated$rating_numerik, n = 40)
+
+# 1. Surface Plot 3D menggunakan persp()
+persp(dens_2d$x, dens_2d$y, dens_2d$z,
+      theta = 45, phi = 30, expand = 0.6,
+      col = "lightblue", shade = 0.65, ticktype = "detailed",
+      xlab = "Log10(Harga)", ylab = "Skor Rating", zlab = "Kepadatan",
+      main = "Surface Plot 3D: Kepadatan Bersama Harga & Rating")
+
+# 2. Filled Contour Plot (Peta Kontur 2D)
+filled.contour(dens_2d, color.palette = terrain.colors,
+               plot.title = title(main = "Contour Plot Kepadatan Harga vs Rating",
+                                  xlab = "Log10(Harga)", ylab = "Skor Rating"))
+
+# ------------------------------------------------------------------------------
+# C. 3D SCATTERPLOT MENGGUNAKAN PACKAGE LATTICE (Modul Hal. 40)
+# ------------------------------------------------------------------------------
+cloud(rating_numerik ~ log_harga * jumlah_review,
+      data = df_rated,
+      groups = tipe_properti,
+      auto.key = list(space = "right", title = "Tipe Properti"),
+      pch = 19, cex = 1.1,
+      screen = list(z = 35, x = -65, y = 0),
+      xlab = "Log(Harga)", ylab = "Review", zlab = "Rating",
+      main = "3D Scatterplot: Interaksi Harga, Review, dan Rating")
+```
